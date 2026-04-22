@@ -1,0 +1,566 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Google Ads Care Tool - Professional Suite</title>
+    
+    <!-- React & ReactDOM -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: #f8fafc; margin: 0; }
+        .custom-scrollbar::-webkit-scrollbar { width: 6px; height: 6px; }
+        .custom-scrollbar::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 10px; }
+        .custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
+        .glass-panel { background: rgba(255, 255, 255, 0.95); backdrop-filter: blur(10px); }
+        .modal-overlay { background: rgba(15, 23, 42, 0.6); backdrop-filter: blur(4px); }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef, useMemo } = React;
+
+        // --- MOCK DATA ĐA CẤP (CHIẾN DỊCH -> NHÓM QC -> QUẢNG CÁO) ---
+        const INITIAL_DATA = [
+            { 
+                id: "C_21094821", name: "[Search] Dịch vụ Spa - Lead Gen", type: "SEARCH", status: "ENABLED", budget: 2000000, strategy: "Maximize Conversions",
+                impressions: 45200, clicks: 1240, ctr: 2.74, cost: 2000000, conversions: 12, conv_value: 0, roas: 0, cpa: 166666, views: 0, view_rate: 0,
+                adGroups: [
+                    {
+                        id: "AG_1001", name: "Trị Mụn Chuyên Sâu", status: "ENABLED", cost: 1200000, clicks: 800, conversions: 8, cpa: 150000,
+                        ads: [
+                            { id: "A_101", name: "RSA - Trị Mụn 1", status: "ENABLED", type: "Responsive Search Ad", clicks: 500, cost: 700000, conversions: 5 },
+                            { id: "A_102", name: "ETA - Trị Mụn Khuyến Mãi", status: "PAUSED", type: "Expanded Text Ad", clicks: 300, cost: 500000, conversions: 3 }
+                        ]
+                    },
+                    {
+                        id: "AG_1002", name: "Tắm Trắng Phi Thuyền", status: "ENABLED", cost: 800000, clicks: 440, conversions: 4, cpa: 200000,
+                        ads: [
+                            { id: "A_103", name: "RSA - Tắm trắng", status: "ENABLED", type: "Responsive Search Ad", clicks: 440, cost: 800000, conversions: 4 }
+                        ]
+                    }
+                ]
+            },
+            { 
+                id: "C_21094822", name: "[PMax] Mỹ phẩm Malaysia - Sales", type: "PMAX", status: "ENABLED", budget: 10000000, strategy: "Target ROAS (500%)",
+                impressions: 150000, clicks: 5500, ctr: 3.66, cost: 8500000, conversions: 180, conv_value: 42500000, roas: 5.0, cpa: 47222, views: 0, view_rate: 0,
+                adGroups: [
+                    { id: "AG_2001", name: "Asset Group 1 - Serum", status: "ENABLED", cost: 5000000, clicks: 3000, conversions: 100, cpa: 50000, ads: [] },
+                    { id: "AG_2002", name: "Asset Group 2 - Kem chống nắng", status: "ENABLED", cost: 3500000, clicks: 2500, conversions: 80, cpa: 43750, ads: [] }
+                ]
+            },
+            { 
+                id: "C_21094825", name: "[Video] VinFast VF8 - Awareness", type: "VIDEO", status: "ENABLED", budget: 5000000, strategy: "Target CPM",
+                impressions: 890000, clicks: 450, ctr: 0.05, cost: 4800000, conversions: 0, conv_value: 0, roas: 0, cpa: 0, views: 320000, view_rate: 35.9,
+                adGroups: [
+                    {
+                        id: "AG_3001", name: "In-stream Skips", status: "ENABLED", cost: 4800000, clicks: 450, conversions: 0, cpa: 0,
+                        ads: [
+                            { id: "A_301", name: "Video VF8 - 30s", status: "ENABLED", type: "In-stream Ad", clicks: 450, cost: 4800000, conversions: 0 }
+                        ]
+                    }
+                ]
+            }
+        ];
+
+        // --- COMPONENTS ---
+
+        // 1. CHART COMPONENTS CÓ THỂ TÙY CHỈNH LOẠI
+        const DynamicChart = ({ data, type, options }) => {
+            const chartRef = useRef(null);
+            const chartInstance = useRef(null);
+
+            useEffect(() => {
+                if (chartInstance.current) chartInstance.current.destroy();
+                const ctx = chartRef.current.getContext('2d');
+                chartInstance.current = new Chart(ctx, { type, data, options });
+                return () => { if (chartInstance.current) chartInstance.current.destroy(); }
+            }, [data, type, options]);
+            return <canvas ref={chartRef}></canvas>;
+        };
+
+        // --- TAB 1: TỔNG QUAN TÀI KHOẢN (DASHBOARD) ---
+        const DashboardView = ({ campaigns }) => {
+            const [dateRange, setDateRange] = useState("Tháng này");
+            const [chart1Type, setChart1Type] = useState('line');
+            const [chart2Type, setChart2Type] = useState('doughnut');
+
+            const totals = campaigns.reduce((acc, c) => ({
+                cost: acc.cost + c.cost, conv: acc.conv + c.conversions,
+                value: acc.value + c.conv_value, activeCamps: acc.activeCamps + (c.status === 'ENABLED' ? 1 : 0)
+            }), { cost: 0, conv: 0, value: 0, activeCamps: 0 });
+
+            const chart1Data = {
+                labels: ['01/04', '05/04', '10/04', '15/04', '20/04', '25/04', '30/04'],
+                datasets: [
+                    { label: 'Chi phí (VNĐ)', data: [1500000, 2200000, 1800000, 3100000, 2900000, 4000000, totals.cost * 0.3], borderColor: '#3b82f6', backgroundColor: 'rgba(59, 130, 246, 0.5)', yAxisID: 'y', tension: 0.4 },
+                    { label: 'Chuyển đổi', data: [15, 22, 18, 35, 30, 45, totals.conv * 0.3], borderColor: '#10b981', backgroundColor: 'rgba(16, 185, 129, 0.5)', yAxisID: 'y1', type: chart1Type === 'line' ? 'line' : 'bar', borderDash: chart1Type === 'line' ? [5, 5] : [] }
+                ]
+            };
+
+            const chart2Data = {
+                labels: campaigns.map(c => c.name.substring(0, 15) + '...'),
+                datasets: [{ data: campaigns.map(c => c.cost), backgroundColor: ['#8b5cf6', '#ef4444', '#3b82f6', '#f59e0b'], borderWidth: 0 }]
+            };
+
+            const StatCard = ({ label, value, sub, icon, color }) => (
+                <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-between">
+                    <div className="flex justify-between items-start mb-3">
+                        <div className={`w-12 h-12 rounded-xl flex items-center justify-center bg-${color}-50 text-${color}-600`}>
+                            <i className={`fas ${icon} text-xl`}></i>
+                        </div>
+                    </div>
+                    <div>
+                        <p className="text-3xl font-black text-slate-800">{value}</p>
+                        <p className="text-sm font-medium text-slate-500 mt-1">{label}</p>
+                        {sub && <p className="text-xs text-slate-400 mt-1">{sub}</p>}
+                    </div>
+                </div>
+            );
+
+            return (
+                <div className="space-y-6">
+                    {/* Header: Date picker & Actions */}
+                    <div className="flex justify-between items-center bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+                        <div className="flex items-center gap-3">
+                            <i className="fas fa-calendar-alt text-slate-400"></i>
+                            <select value={dateRange} onChange={e=>setDateRange(e.target.value)} className="bg-transparent font-bold text-slate-700 outline-none">
+                                <option>Hôm nay</option>
+                                <option>Hôm qua</option>
+                                <option>7 ngày qua</option>
+                                <option>Tháng này</option>
+                                <option>Tùy chỉnh...</option>
+                            </select>
+                        </div>
+                        <div className="text-sm text-slate-500"><i className="fas fa-sync fa-spin mr-2"></i>Dữ liệu cập nhật 5 phút trước</div>
+                    </div>
+
+                    {/* Fixed KPIs */}
+                    <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
+                        <StatCard label="Tổng chi tiêu đã chạy" value={totals.cost.toLocaleString() + ' ₫'} icon="fa-wallet" color="blue" />
+                        <StatCard label="Số chiến dịch hoạt động" value={`${totals.activeCamps} / ${campaigns.length}`} icon="fa-bullhorn" color="emerald" sub="Tài khoản: MCC_Agency_1" />
+                        <StatCard label="Lượt chuyển đổi" value={totals.conv.toLocaleString()} icon="fa-cart-shopping" color="purple" sub={`Giá trị: ${totals.value.toLocaleString()} ₫`} />
+                        <StatCard label="CPA Trung bình" value={totals.conv ? Math.round(totals.cost/totals.conv).toLocaleString() + ' ₫' : '0'} icon="fa-crosshairs" color="orange" />
+                    </div>
+                    
+                    {/* Charts with Customize Option */}
+                    <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+                        <div className="lg:col-span-2 bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+                            <div className="flex justify-between items-center mb-4">
+                                <h3 className="font-bold text-slate-800"><i className="fas fa-chart-area text-blue-500 mr-2"></i>Chi phí & Hiệu quả</h3>
+                                <select value={chart1Type} onChange={e=>setChart1Type(e.target.value)} className="text-xs border border-slate-200 rounded px-2 py-1 text-slate-600 outline-none">
+                                    <option value="line">Biểu đồ đường (Line)</option>
+                                    <option value="bar">Biểu đồ cột (Bar)</option>
+                                </select>
+                            </div>
+                            <div className="h-72">
+                                <DynamicChart type={chart1Type} data={chart1Data} options={{ responsive: true, maintainAspectRatio: false, scales: { y: { position: 'left' }, y1: { position: 'right' } } }} />
+                            </div>
+                        </div>
+                        <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
+                            <div className="flex justify-between items-center mb-4">
+                                <h3 className="font-bold text-slate-800"><i className="fas fa-chart-pie text-purple-500 mr-2"></i>Phân bổ ngân sách</h3>
+                                <select value={chart2Type} onChange={e=>setChart2Type(e.target.value)} className="text-xs border border-slate-200 rounded px-2 py-1 text-slate-600 outline-none">
+                                    <option value="doughnut">Vòng tròn (Doughnut)</option>
+                                    <option value="pie">Tròn (Pie)</option>
+                                </select>
+                            </div>
+                            <div className="h-64">
+                                <DynamicChart type={chart2Type} data={chart2Data} options={{ responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom' } } }} />
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        // --- TAB 2: QUẢN LÝ CHIẾN DỊCH (DRILL-DOWN & CUSTOM COLUMNS) ---
+        const CampaignsView = ({ campaigns }) => {
+            const [path, setPath] = useState([]); // [] = Campaign, [campId] = AdGroup, [campId, agId] = Ads
+            const [showColSelector, setShowColSelector] = useState(false);
+            
+            // Định nghĩa các cột hiển thị
+            const ALL_COLUMNS = [
+                { key: 'status', label: 'Trạng thái', default: true },
+                { key: 'budget', label: 'Ngân sách', default: true, level: 'CAMPAIGN' },
+                { key: 'strategy', label: 'Mục tiêu / Chiến lược', default: true, level: 'CAMPAIGN' },
+                { key: 'cost', label: 'Chi phí (₫)', default: true },
+                { key: 'clicks', label: 'Clicks', default: true },
+                { key: 'conversions', label: 'Conv.', default: true },
+                { key: 'cpa', label: 'CPA (₫)', default: true },
+                { key: 'roas', label: 'ROAS', default: false },
+                { key: 'views', label: 'Lượt xem', default: false }
+            ];
+            const [visibleCols, setVisibleCols] = useState(ALL_COLUMNS.filter(c => c.default).map(c => c.key));
+
+            // Logic lấy dữ liệu theo cấp bậc (Drill-down)
+            let currentData = campaigns;
+            let levelName = "Chiến dịch";
+            let breadcrumbs = [{ id: 'ROOT', name: 'Tất cả Chiến dịch' }];
+
+            if (path.length >= 1) {
+                const camp = campaigns.find(c => c.id === path[0]);
+                if (camp) {
+                    breadcrumbs.push({ id: camp.id, name: camp.name });
+                    currentData = camp.adGroups || [];
+                    levelName = "Nhóm quảng cáo";
+                    
+                    if (path.length === 2) {
+                        const ag = camp.adGroups.find(g => g.id === path[1]);
+                        if (ag) {
+                            breadcrumbs.push({ id: ag.id, name: ag.name });
+                            currentData = ag.ads || [];
+                            levelName = "Quảng cáo";
+                        }
+                    }
+                }
+            }
+
+            const toggleColumn = (key) => {
+                setVisibleCols(prev => prev.includes(key) ? prev.filter(k => k !== key) : [...prev, key]);
+            };
+
+            const handleRowClick = (item) => {
+                if (path.length === 0) setPath([item.id]); // Click Campaign -> Show AdGroups
+                else if (path.length === 1) setPath([path[0], item.id]); // Click AdGroup -> Show Ads
+            };
+
+            const navigateBreadcrumb = (index) => {
+                if (index === 0) setPath([]);
+                if (index === 1 && path.length > 1) setPath([path[0]]);
+            };
+
+            return (
+                <div className="bg-white rounded-2xl border border-slate-200 shadow-sm flex flex-col h-[calc(100vh-140px)]">
+                    {/* Toolbar & Breadcrumb */}
+                    <div className="p-4 border-b border-slate-200 bg-slate-50 flex justify-between items-center shrink-0">
+                        <div className="flex items-center gap-2 text-sm font-medium">
+                            {breadcrumbs.map((b, idx) => (
+                                <React.Fragment key={b.id}>
+                                    <span 
+                                        onClick={() => navigateBreadcrumb(idx)} 
+                                        className={`cursor-pointer transition-colors ${idx === breadcrumbs.length -1 ? 'text-slate-800 font-bold' : 'text-blue-600 hover:text-blue-800'}`}
+                                    >
+                                        {b.name}
+                                    </span>
+                                    {idx < breadcrumbs.length - 1 && <i className="fas fa-chevron-right text-slate-400 text-xs"></i>}
+                                </React.Fragment>
+                            ))}
+                        </div>
+                        
+                        <div className="relative">
+                            <button onClick={() => setShowColSelector(!showColSelector)} className="px-3 py-2 text-sm font-medium text-slate-600 bg-white border border-slate-300 rounded-lg shadow-sm hover:bg-slate-50 transition-colors">
+                                <i className="fas fa-columns mr-2"></i> Chỉnh sửa cột
+                            </button>
+                            
+                            {/* Dropdown chỉnh sửa cột */}
+                            {showColSelector && (
+                                <div className="absolute right-0 mt-2 w-64 bg-white rounded-xl shadow-xl border border-slate-200 z-50 p-4">
+                                    <h4 className="font-bold text-slate-800 mb-3 text-sm border-b pb-2">Chọn cột hiển thị</h4>
+                                    <div className="space-y-2 max-h-60 overflow-y-auto">
+                                        {ALL_COLUMNS.map(col => (
+                                            <label key={col.key} className="flex items-center gap-3 cursor-pointer p-1 hover:bg-slate-50 rounded">
+                                                <input type="checkbox" checked={visibleCols.includes(col.key)} onChange={() => toggleColumn(col.key)} className="w-4 h-4 text-blue-600 rounded border-gray-300" />
+                                                <span className="text-sm text-slate-700">{col.label}</span>
+                                            </label>
+                                        ))}
+                                    </div>
+                                    <button onClick={() => setShowColSelector(false)} className="mt-4 w-full bg-slate-100 text-slate-700 font-medium py-2 rounded-lg text-sm hover:bg-slate-200">Đóng</button>
+                                </div>
+                            )}
+                        </div>
+                    </div>
+
+                    {/* Bảng Dữ liệu */}
+                    <div className="overflow-x-auto overflow-y-auto flex-1 custom-scrollbar">
+                        <table className="w-full text-left border-collapse min-w-max">
+                            <thead className="sticky top-0 bg-white shadow-sm z-10 border-b border-slate-200">
+                                <tr>
+                                    <th className="px-5 py-4 text-xs font-bold text-slate-500 uppercase">Tên {levelName}</th>
+                                    {ALL_COLUMNS.filter(c => visibleCols.includes(c.key)).map(c => (
+                                        <th key={c.key} className="px-5 py-4 text-xs font-bold text-slate-500 uppercase text-right border-l border-slate-100">{c.label}</th>
+                                    ))}
+                                </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100 text-sm">
+                                {currentData.length === 0 && <tr><td colSpan="100%" className="text-center py-8 text-slate-500">Không có dữ liệu ở cấp độ này</td></tr>}
+                                {currentData.map(item => (
+                                    <tr key={item.id} className="hover:bg-blue-50/50 transition-colors cursor-pointer" onClick={() => handleRowClick(item)}>
+                                        <td className="px-5 py-4">
+                                            <div className="flex items-center gap-3">
+                                                {path.length === 0 ? <i className="fas fa-bullhorn text-slate-400"></i> : 
+                                                 path.length === 1 ? <i className="fas fa-layer-group text-slate-400"></i> : 
+                                                 <i className="fas fa-ad text-slate-400"></i>}
+                                                <div>
+                                                    <p className="font-bold text-slate-800">{item.name}</p>
+                                                    <p className="text-xs text-slate-400 mt-0.5">ID: {item.id} {item.type ? `• ${item.type}` : ''}</p>
+                                                </div>
+                                            </div>
+                                        </td>
+                                        {/* Render động các cột đã chọn */}
+                                        {ALL_COLUMNS.filter(c => visibleCols.includes(c.key)).map(c => {
+                                            if (c.key === 'status') {
+                                                return <td key={c.key} className="px-5 py-4 text-right border-l border-slate-50">
+                                                    {item.status === 'ENABLED' ? <span className="text-xs font-bold text-emerald-700 bg-emerald-100 px-2 py-1 rounded inline-block">ĐANG CHẠY</span> : <span className="text-xs font-bold text-slate-500 bg-slate-200 px-2 py-1 rounded inline-block">TẠM DỪNG</span>}
+                                                </td>;
+                                            }
+                                            let val = item[c.key] !== undefined ? item[c.key] : '-';
+                                            if (typeof val === 'number') val = c.key === 'roas' || c.key === 'ctr' ? val.toFixed(2) : val.toLocaleString();
+                                            return <td key={c.key} className={`px-5 py-4 text-right border-l border-slate-50 ${c.key==='cost'?'font-bold text-slate-800': 'text-slate-600'}`}>{val}</td>;
+                                        })}
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            );
+        };
+
+        // --- TAB 3: RULE BUILDER (SỬA ĐỔI ĐƯỢC) ---
+        const RulesView = ({ rules, setRules }) => {
+            const [isEditing, setIsEditing] = useState(false);
+            const [editForm, setEditForm] = useState(null);
+
+            const openRuleModal = (rule = null) => {
+                if (rule) setEditForm({ ...rule });
+                else setEditForm({ id: Date.now(), name: "Rule mới", target: "ALL", condition: { metric: 'cpa', operator: '>', value: 0 }, action: 'PAUSE', active: true });
+                setIsEditing(true);
+            };
+
+            const saveRule = () => {
+                if (rules.find(r => r.id === editForm.id)) {
+                    setRules(rules.map(r => r.id === editForm.id ? editForm : r));
+                } else {
+                    setRules([...rules, editForm]);
+                }
+                setIsEditing(false);
+            };
+
+            const deleteRule = (id) => {
+                if (confirm("Bạn có chắc muốn xóa Rule này?")) setRules(rules.filter(r => r.id !== id));
+            };
+
+            return (
+                <div className="max-w-5xl space-y-6 relative">
+                    {/* Header */}
+                    <div className="flex justify-between items-center bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
+                        <div>
+                            <h3 className="font-bold text-lg text-slate-800">Cấu hình Tự động hóa (Rule Engine)</h3>
+                            <p className="text-sm text-slate-500 mt-1">Hệ thống sẽ chạy qua các Rule này mỗi 15 phút. Bạn có thể tự do chỉnh sửa logic.</p>
+                        </div>
+                        <button onClick={() => openRuleModal()} className="flex items-center gap-2 bg-blue-600 text-white px-5 py-2.5 rounded-xl font-bold text-sm shadow-lg shadow-blue-500/30 hover:bg-blue-700 transition-colors">
+                            <i className="fas fa-plus"></i> Tạo Rule Mới
+                        </button>
+                    </div>
+                    
+                    {/* List of Rules */}
+                    <div className="grid gap-4">
+                        {rules.length === 0 && <div className="text-center py-10 text-slate-500">Chưa có Rule nào được cấu hình.</div>}
+                        {rules.map(rule => (
+                            <div key={rule.id} className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col md:flex-row items-start md:items-center justify-between gap-4 transition-all hover:border-blue-300">
+                                <div className="flex gap-4 items-center flex-1">
+                                    <div className={`w-12 h-12 rounded-xl flex items-center justify-center shrink-0 ${rule.action === 'PAUSE' ? 'bg-red-100 text-red-600' : 'bg-orange-100 text-orange-600'}`}>
+                                        <i className={`fas ${rule.action === 'PAUSE' ? 'fa-pause' : 'fa-bell'} text-xl`}></i>
+                                    </div>
+                                    <div>
+                                        <h4 className="font-bold text-slate-800 text-lg mb-1">{rule.name}</h4>
+                                        <div className="flex flex-wrap items-center gap-2 text-sm mt-2">
+                                            <span className="bg-slate-100 text-slate-600 px-2 py-1 rounded border border-slate-200 font-medium text-xs">Phạm vi: {rule.target}</span>
+                                            <span className="text-slate-400">|</span>
+                                            <span className="text-slate-700 font-bold uppercase">{rule.condition.metric}</span>
+                                            <span className="text-slate-500">{rule.condition.operator}</span>
+                                            <span className="text-blue-600 font-bold bg-blue-50 px-2 py-0.5 rounded">{rule.condition.value.toLocaleString()}</span>
+                                            <i className="fas fa-arrow-right text-slate-400 mx-1"></i>
+                                            <span className={`font-bold px-2 py-0.5 rounded ${rule.action === 'PAUSE' ? 'bg-red-50 text-red-600' : 'bg-orange-50 text-orange-600'}`}>HÀNH ĐỘNG: {rule.action}</span>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div className="flex items-center gap-4">
+                                    <button onClick={() => openRuleModal(rule)} className="px-3 py-2 text-sm text-blue-600 bg-blue-50 hover:bg-blue-100 rounded-lg font-medium transition-colors">Sửa đổi</button>
+                                    <button onClick={() => deleteRule(rule.id)} className="w-9 h-9 flex items-center justify-center text-slate-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors"><i className="fas fa-trash"></i></button>
+                                </div>
+                            </div>
+                        ))}
+                    </div>
+
+                    {/* EDIT MODAL */}
+                    {isEditing && (
+                        <div className="fixed inset-0 modal-overlay z-50 flex items-center justify-center p-4">
+                            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl overflow-hidden animate-fade-in-up">
+                                <div className="p-6 border-b border-slate-200 flex justify-between items-center bg-slate-50">
+                                    <h3 className="font-bold text-xl text-slate-800">Cấu hình Rule Logic</h3>
+                                    <button onClick={() => setIsEditing(false)} className="text-slate-400 hover:text-slate-700"><i className="fas fa-times text-xl"></i></button>
+                                </div>
+                                <div className="p-6 space-y-5">
+                                    <div>
+                                        <label className="block text-sm font-bold text-slate-700 mb-1">Tên Rule</label>
+                                        <input type="text" value={editForm.name} onChange={e=>setEditForm({...editForm, name: e.target.value})} className="w-full px-4 py-2 border border-slate-300 rounded-lg focus:outline-none focus:border-blue-500" />
+                                    </div>
+                                    <div className="grid grid-cols-2 gap-4">
+                                        <div>
+                                            <label className="block text-sm font-bold text-slate-700 mb-1">Áp dụng cho</label>
+                                            <select value={editForm.target} onChange={e=>setEditForm({...editForm, target: e.target.value})} className="w-full px-4 py-2 border border-slate-300 rounded-lg focus:outline-none focus:border-blue-500">
+                                                <option value="ALL">Tất cả chiến dịch</option><option value="SEARCH">Chỉ chiến dịch Search</option><option value="PMAX">Chỉ chiến dịch PMax</option><option value="VIDEO">Chỉ chiến dịch Video</option>
+                                            </select>
+                                        </div>
+                                        <div>
+                                            <label className="block text-sm font-bold text-slate-700 mb-1">Hành động thực thi</label>
+                                            <select value={editForm.action} onChange={e=>setEditForm({...editForm, action: e.target.value})} className="w-full px-4 py-2 border border-slate-300 rounded-lg focus:outline-none focus:border-blue-500">
+                                                <option value="PAUSE">Tạm dừng (Pause)</option><option value="ALERT">Chỉ gửi cảnh báo (Alert)</option>
+                                            </select>
+                                        </div>
+                                    </div>
+                                    <div className="p-4 bg-slate-50 rounded-xl border border-slate-200">
+                                        <label className="block text-sm font-bold text-slate-700 mb-3">Điều kiện kích hoạt (NẾU)</label>
+                                        <div className="flex gap-3">
+                                            <select value={editForm.condition.metric} onChange={e=>setEditForm({...editForm, condition: {...editForm.condition, metric: e.target.value}})} className="flex-1 px-4 py-2 border border-slate-300 rounded-lg focus:outline-none focus:border-blue-500">
+                                                <option value="cost">Chi phí</option><option value="cpa">CPA</option><option value="roas">ROAS</option><option value="ctr">CTR</option><option value="view_rate">Tỷ lệ xem (View Rate)</option>
+                                            </select>
+                                            <select value={editForm.condition.operator} onChange={e=>setEditForm({...editForm, condition: {...editForm.condition, operator: e.target.value}})} className="w-32 px-4 py-2 border border-slate-300 rounded-lg focus:outline-none focus:border-blue-500">
+                                                <option value=">">Lớn hơn</option><option value="<">Nhỏ hơn</option><option value="==">Bằng</option>
+                                            </select>
+                                            <input type="number" value={editForm.condition.value} onChange={e=>setEditForm({...editForm, condition: {...editForm.condition, value: Number(e.target.value)}})} className="flex-1 px-4 py-2 border border-slate-300 rounded-lg focus:outline-none focus:border-blue-500" />
+                                        </div>
+                                    </div>
+                                </div>
+                                <div className="p-6 border-t border-slate-200 flex justify-end gap-3 bg-slate-50">
+                                    <button onClick={() => setIsEditing(false)} className="px-5 py-2.5 text-slate-600 font-medium hover:bg-slate-200 rounded-lg transition-colors">Hủy bỏ</button>
+                                    <button onClick={saveRule} className="px-5 py-2.5 bg-blue-600 text-white font-bold hover:bg-blue-700 rounded-lg shadow-md transition-colors">Lưu cấu hình</button>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+                </div>
+            );
+        };
+
+        const HistoryView = ({ logs }) => (
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm flex flex-col h-[calc(100vh-140px)]">
+                <div className="p-5 border-b border-slate-200 bg-slate-50 flex justify-between items-center">
+                    <h3 className="font-bold text-slate-800"><i className="fas fa-list-check mr-2 text-blue-600"></i>Lịch sử Audit Log</h3>
+                    <button className="text-sm text-slate-500 hover:text-blue-600"><i className="fas fa-download mr-1"></i> Xuất CSV</button>
+                </div>
+                <div className="flex-1 overflow-y-auto p-2 custom-scrollbar">
+                    <div className="divide-y divide-slate-100">
+                        {[...logs].reverse().map((log, index) => (
+                            <div key={log.id} className="p-4 flex gap-4 items-start hover:bg-slate-50 transition-colors">
+                                <div className="mt-0.5 shrink-0">
+                                    {log.type === 'warning' ? <i className="fas fa-pause-circle text-red-500 text-lg"></i> : 
+                                     log.type === 'danger' ? <i className="fas fa-exclamation-triangle text-orange-500 text-lg"></i> :
+                                     log.type === 'success' ? <i className="fas fa-check-circle text-emerald-500 text-lg"></i> :
+                                     <i className="fas fa-info-circle text-blue-500 text-lg"></i>}
+                                </div>
+                                <div className="text-sm">
+                                    <span className="text-slate-500 mr-3 font-mono text-xs border border-slate-200 bg-white px-2 py-1 rounded-md">{log.time}</span>
+                                    <span className={`font-medium ${log.type === 'warning' ? 'text-red-700' : log.type === 'danger' ? 'text-orange-700' : 'text-slate-700'}`} dangerouslySetInnerHTML={{__html: log.msg}}></span>
+                                </div>
+                            </div>
+                        ))}
+                    </div>
+                </div>
+            </div>
+        );
+
+        // --- MAIN APPLICATION ---
+        const App = () => {
+            const [activeTab, setActiveTab] = useState('dashboard');
+            const [campaigns, setCampaigns] = useState(INITIAL_DATA);
+            const [rules, setRules] = useState([
+                { id: 1, name: "Tắt Lead Gen nếu CPA > 300k", target: "SEARCH", condition: { metric: 'cpa', operator: '>', value: 300000 }, action: 'PAUSE', active: true },
+                { id: 2, name: "Cảnh báo PMax nếu ROAS < 2.0", target: "PMAX", condition: { metric: 'roas', operator: '<', value: 2.0 }, action: 'ALERT', active: true }
+            ]);
+            const [logs, setLogs] = useState([{ id: 1, time: new Date().toLocaleTimeString(), msg: "Hệ thống đã kết nối API thành công.", type: 'info' }]);
+
+            const runRuleEngine = () => {
+                const newLogs = [];
+                // Logic duyệt qua từng chiến dịch và so khớp với danh sách Rule hiện tại (kể cả rule vừa sửa)
+                const updatedCampaigns = campaigns.map(camp => {
+                    let newStatus = camp.status;
+                    rules.forEach(rule => {
+                        if (!rule.active || (rule.target !== 'ALL' && rule.target !== camp.type)) return;
+                        
+                        const metricVal = camp[rule.condition.metric];
+                        let triggered = false;
+                        if (rule.condition.operator === '>' && metricVal > rule.condition.value) triggered = true;
+                        if (rule.condition.operator === '<' && metricVal < rule.condition.value) triggered = true;
+                        if (rule.condition.operator === '==' && metricVal == rule.condition.value) triggered = true;
+
+                        if (triggered) {
+                            if (rule.action === 'PAUSE' && camp.status === 'ENABLED') {
+                                newStatus = 'PAUSED';
+                                newLogs.push({ id: Date.now() + Math.random(), time: new Date().toLocaleTimeString(), msg: `<b>Rule "${rule.name}" kích hoạt:</b> Tạm dừng chiến dịch <i>${camp.name}</i> (Chỉ số thực: ${metricVal})`, type: 'warning' });
+                            } else if (rule.action === 'ALERT') {
+                                newLogs.push({ id: Date.now() + Math.random(), time: new Date().toLocaleTimeString(), msg: `<b>Cảnh báo từ "${rule.name}":</b> Chiến dịch <i>${camp.name}</i> vi phạm ngưỡng (Chỉ số: ${metricVal})`, type: 'danger' });
+                            }
+                        }
+                    });
+                    return { ...camp, status: newStatus };
+                });
+
+                if (newLogs.length === 0) newLogs.push({ id: Date.now(), time: new Date().toLocaleTimeString(), msg: "Quét Rule hoàn tất: Dữ liệu hiện tại thỏa mãn các điều kiện.", type: 'success' });
+                
+                setCampaigns(updatedCampaigns);
+                setLogs(prev => [...prev, ...newLogs]);
+                setActiveTab('history');
+            };
+
+            const simulateBadData = () => {
+                setCampaigns(campaigns.map(c => c.type === "SEARCH" ? { ...c, cpa: 450000, cost: 3000000 } : c));
+                setLogs(prev => [...prev, { id: Date.now(), time: new Date().toLocaleTimeString(), msg: "Đã giả lập dữ liệu: CPA của chiến dịch Search tăng vọt lên 450k.", type: 'info' }]);
+            };
+
+            const SidebarItem = ({ id, icon, label }) => (
+                <button onClick={() => setActiveTab(id)} className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg transition-all text-sm font-medium ${activeTab === id ? 'bg-blue-600 text-white shadow-md' : 'text-slate-600 hover:bg-slate-100'}`}>
+                    <i className={`fas ${icon} w-5 text-center text-lg`}></i><span>{label}</span>
+                </button>
+            );
+
+            return (
+                <div className="flex h-screen overflow-hidden bg-slate-50">
+                    <aside className="w-64 bg-white border-r border-slate-200 p-4 flex flex-col gap-2 shrink-0 z-10">
+                        <div className="flex items-center gap-3 px-2 mb-8 mt-2">
+                            <div className="bg-gradient-to-tr from-blue-600 to-indigo-600 p-2 rounded-lg text-white shadow-sm"><i className="fas fa-bullseye text-xl"></i></div>
+                            <h1 className="font-bold text-xl tracking-tight text-slate-800">AdsCare Pro</h1>
+                        </div>
+                        <SidebarItem id="dashboard" icon="fa-chart-line" label="Tổng quan báo cáo" />
+                        <SidebarItem id="campaigns" icon="fa-sitemap" label="Cấu trúc Chiến dịch" />
+                        <SidebarItem id="rules" icon="fa-robot" label="Cấu hình Rule Engine" />
+                        <SidebarItem id="history" icon="fa-clock-rotate-left" label="Nhật ký Audit Log" />
+                    </aside>
+
+                    <main className="flex-1 flex flex-col overflow-hidden">
+                        <header className="h-16 bg-white border-b border-slate-200 flex items-center justify-between px-8 shrink-0 z-0">
+                            <h2 className="text-lg font-bold text-slate-800 flex items-center gap-2">
+                                {activeTab === 'dashboard' ? 'Tổng quan tài khoản' : activeTab === 'campaigns' ? 'Chi tiết các Chiến dịch' : activeTab === 'rules' ? 'Hệ thống Cảnh báo & Tự động' : 'Nhật ký Hoạt động'}
+                            </h2>
+                            <div className="flex items-center gap-3">
+                                <button onClick={simulateBadData} className="px-3 py-2 text-sm font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors border border-slate-200"><i className="fas fa-flask mr-2"></i> Giả lập lỗi data</button>
+                                <button onClick={runRuleEngine} className="flex items-center gap-2 bg-gradient-to-r from-orange-500 to-red-500 text-white px-4 py-2 rounded-lg text-sm font-bold shadow-md"><i className="fas fa-play"></i> Quét Rule Ngay</button>
+                            </div>
+                        </header>
+
+                        <div className="flex-1 overflow-y-auto p-8 custom-scrollbar">
+                            {activeTab === 'dashboard' && <DashboardView campaigns={campaigns} />}
+                            {activeTab === 'campaigns' && <CampaignsView campaigns={campaigns} />}
+                            {activeTab === 'rules' && <RulesView rules={rules} setRules={setRules} />}
+                            {activeTab === 'history' && <HistoryView logs={logs} />}
+                        </div>
+                    </main>
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
